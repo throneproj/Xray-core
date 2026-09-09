@@ -109,8 +109,25 @@ func (fm FinalMask) HasMasks() bool {
 	return len(fm.tcpMasks) > 0 || len(fm.udpMasks) > 0
 }
 
+// Wiring returns that of the instance the outbound belongs to, nil without an outbound.
+func (fm FinalMask) Wiring() *ThroneWiring {
+	if fm.OwnerCtx == nil {
+		return nil
+	}
+	return ThroneWiringFromContext(fm.OwnerCtx)
+}
+
+// dialSystem dials with the wiring of the outbound, which ctx does not always carry:
+// gRPC, HTTP clients and pools shared between dials bring contexts of their own.
+func (fm FinalMask) dialSystem(ctx context.Context, dest net.Destination) (net.Conn, error) {
+	if wiring := fm.Wiring(); wiring != nil {
+		ctx = ContextWithThroneWiring(ctx, wiring)
+	}
+	return DialSystem(ctx, dest, fm.SocketSettings)
+}
+
 func (fm FinalMask) dialBaseUDPPacket(ctx context.Context, dest net.Destination) (net.PacketConn, net.Addr, error) {
-	conn, err := DialSystem(ctx, dest, fm.SocketSettings)
+	conn, err := fm.dialSystem(ctx, dest)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -121,15 +138,13 @@ func (fm FinalMask) dialBaseUDPPacket(ctx context.Context, dest net.Destination)
 func (fm FinalMask) maskDialer() *MaskDialer {
 	return &MaskDialer{
 		OwnerCtx: fm.OwnerCtx,
-		DialTCP: func(ctx context.Context, dest net.Destination) (net.Conn, error) {
-			return DialSystem(ctx, dest, fm.SocketSettings)
-		},
-		DialUDP: fm.dialBaseUDPPacket,
+		DialTCP:  fm.dialSystem,
+		DialUDP:  fm.dialBaseUDPPacket,
 	}
 }
 
 func (fm FinalMask) DialTCP(ctx context.Context, dest net.Destination) (net.Conn, error) {
-	conn, err := DialSystem(ctx, dest, fm.SocketSettings)
+	conn, err := fm.dialSystem(ctx, dest)
 	if err != nil || len(fm.tcpMasks) == 0 {
 		return conn, err
 	}
@@ -189,7 +204,7 @@ func (fm FinalMask) WrapTCPListener(ctx context.Context, listener net.Listener) 
 
 func (fm FinalMask) DialUDP(ctx context.Context, dest net.Destination) (net.Conn, error) {
 	if len(fm.udpMasks) == 0 {
-		return DialSystem(ctx, dest, fm.SocketSettings)
+		return fm.dialSystem(ctx, dest)
 	}
 	for i := 1; i < len(fm.udpMasks); i++ {
 		if _, ok := fm.udpMasks[i].(interface{ HandleDial() }); ok {

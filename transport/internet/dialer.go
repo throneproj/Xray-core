@@ -54,12 +54,12 @@ func DestIpAddress() net.IP {
 	return effectiveSystemDialer.DestIpAddress()
 }
 
-var (
-	dnsClient dns.Client
-	obm       outbound.Manager
-)
-
 func LookupForIP(ctx context.Context, domain string, strategy DomainStrategy, localAddr net.Address) ([]net.IP, error) {
+	dnsClient, _ := ThroneWiringFromContext(ctx).features()
+	return lookupForIP(ctx, dnsClient, domain, strategy, localAddr)
+}
+
+func lookupForIP(ctx context.Context, dnsClient dns.Client, domain string, strategy DomainStrategy, localAddr net.Address) ([]net.IP, error) {
 	if dnsClient == nil {
 		return nil, errors.New("DNS client not initialized")
 	}
@@ -215,8 +215,18 @@ func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 			origTargetAddr = ob.Target.Address
 		}
 	}
+	wiring := ThroneWiringFromContext(ctx)
+	sockopt, err := wiring.bindEgress(dest, sockopt)
+	if err != nil {
+		return nil, err
+	}
+	dnsClient, obm := wiring.features()
+	resolver, resolverStrategy := wiring.outboundDNS()
 	if sockopt == nil {
-		return effectiveSystemDialer.Dial(ctx, src, dest, sockopt)
+		if resolver == nil {
+			return effectiveSystemDialer.Dial(ctx, src, dest, sockopt)
+		}
+		sockopt = new(SocketConfig)
 	}
 
 	if newDest, err := checkAddressPortStrategy(ctx, dest, sockopt); err == nil && newDest != nil {
@@ -224,14 +234,18 @@ func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 		dest = *newDest
 	}
 
-	if sockopt.DomainStrategy.HasStrategy() && dest.Address.Family().IsDomain() {
-		finalStrategy := sockopt.DomainStrategy
+	strategy := sockopt.DomainStrategy
+	if !strategy.HasStrategy() && resolver != nil {
+		dnsClient, strategy = resolver, resolverStrategy
+	}
+	if strategy.HasStrategy() && dest.Address.Family().IsDomain() {
+		finalStrategy := strategy
 		if outboundName == "freedom" && dest.Network == net.Network_UDP && origTargetAddr != nil && src == nil {
 			finalStrategy = finalStrategy.GetDynamicStrategy(origTargetAddr.Family())
 		}
-		ips, err := LookupForIP(ctx, dest.Address.Domain(), finalStrategy, src)
+		ips, err := lookupForIP(ctx, dnsClient, dest.Address.Domain(), finalStrategy, src)
 		if err != nil {
-			if sockopt.DomainStrategy.ForceIP() {
+			if strategy.ForceIP() {
 				errors.LogErrorInner(ctx, err, "failed to resolve ip for: ", dest.Address.Domain())
 				return nil, err
 			}
@@ -258,9 +272,10 @@ func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 	return effectiveSystemDialer.Dial(ctx, src, dest, sockopt)
 }
 
-func InitSystemDialer(dc dns.Client, om outbound.Manager) {
-	dnsClient = dc
-	obm = om
+// InitSystemDialer sets the features the dials of the instance in ctx use.
+func InitSystemDialer(ctx context.Context, dc dns.Client, om outbound.Manager) {
+	defaultWiring.setFeatures(dc, om)
+	ThroneWiringFromContext(ctx).setFeatures(dc, om)
 }
 
 var skippedDNSServers atomic.Pointer[[]netip.Addr]

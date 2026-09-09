@@ -19,6 +19,7 @@ import (
 	xlog "github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/common/version"
 	"github.com/xtls/xray-core/core/configpb"
+	"github.com/xtls/xray-core/transport/internet"
 )
 
 // Instance owns the application components of an Xray server.
@@ -30,6 +31,7 @@ type Instance struct {
 	closeErr   error
 	running    atomic.Bool
 	components []common.Runnable
+	wiring     internet.ThroneWiring
 
 	Inbound     *inbound.Manager
 	Outbound    *outbound.Manager
@@ -60,7 +62,8 @@ func ContextWithInstance(ctx context.Context, instance *Instance) context.Contex
 	if FromContext(ctx) == instance {
 		return ctx
 	}
-	return context.WithValue(ctx, instanceKey{}, instance)
+	ctx = context.WithValue(ctx, instanceKey{}, instance)
+	return internet.ContextWithThroneWiring(ctx, &instance.wiring)
 }
 
 func FromContext(ctx context.Context) *Instance {
