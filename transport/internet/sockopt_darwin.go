@@ -137,7 +137,7 @@ func applyOutboundSocketOptions(network string, address string, fd uintptr, conf
 		}
 	}
 
-	if config.Interface != "" {
+	if config.Interface != "" && !isLoopbackAddress(address) {
 		iface, err := net.InterfaceByName(config.Interface)
 		if err != nil {
 			return NewBindError(errors.New("failed to get interface ", config.Interface).Base(err))

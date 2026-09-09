@@ -141,3 +141,15 @@ func ParseDomainStrategy(s string) DomainStrategy {
 		return DomainStrategy_USE_IP
 	}
 }
+
+// isLoopbackAddress reports whether address, the resolved peer of a socket as
+// host:port, is on this host. Binding such a socket to another interface breaks it:
+// Windows refuses the connection, Linux and macOS send it out to nowhere.
+func isLoopbackAddress(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

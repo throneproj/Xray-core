@@ -23,7 +23,7 @@ func applyOutboundSocketOptions(network string, address string, fd uintptr, conf
 		}
 	}
 
-	if config.Interface != "" {
+	if config.Interface != "" && !isLoopbackAddress(address) {
 		if err := syscall.BindToDevice(int(fd), config.Interface); err != nil {
 			return NewBindError(errors.New("failed to set Interface").Base(err))
 		}
