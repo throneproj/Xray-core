@@ -153,3 +153,25 @@ func isLoopbackAddress(address string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// dialInOrder tries ips one by one. The answers of the outbound resolver keep their
+// order until they expire, and so do the addresses that connections end up on.
+func dialInOrder(ctx context.Context, src net.Address, ips []net.IP, dest net.Destination, sockopt *SocketConfig) (net.Conn, error) {
+	var firstErr error
+	for _, ip := range ips {
+		dest.Address = net.IPAddress(ip)
+		errors.LogInfo(ctx, "replace destination with "+dest.String())
+		conn, err := effectiveSystemDialer.Dial(ctx, src, dest, sockopt)
+		if err == nil {
+			return conn, nil
+		}
+		errors.LogInfoInner(ctx, err, "failed to dial "+dest.String())
+		if firstErr == nil {
+			firstErr = err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, firstErr
+}

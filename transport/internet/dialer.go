@@ -235,7 +235,8 @@ func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 	}
 
 	strategy := sockopt.DomainStrategy
-	if !strategy.HasStrategy() && resolver != nil {
+	inOrder := !strategy.HasStrategy() && resolver != nil
+	if inOrder {
 		dnsClient, strategy = resolver, resolverStrategy
 	}
 	if strategy.HasStrategy() && dest.Address.Family().IsDomain() {
@@ -251,7 +252,14 @@ func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 			}
 			errors.LogInfoInner(ctx, err, "failed to resolve ip for: ", dest.Address.Domain(), ", but continue due to USEIP* strategy")
 		} else if sockopt.HappyEyeballs == nil || sockopt.HappyEyeballs.TryDelayMs == 0 || sockopt.HappyEyeballs.MaxConcurrentTry == 0 || len(ips) < 2 || len(sockopt.DialerProxy) > 0 || dest.Network != net.Network_TCP {
-			dest.Address = net.IPAddress(ips[dice.Roll(len(ips))])
+			if inOrder && len(sockopt.DialerProxy) == 0 {
+				return dialInOrder(ctx, src, ips, dest, sockopt)
+			}
+			index := 0
+			if !inOrder {
+				index = dice.Roll(len(ips))
+			}
+			dest.Address = net.IPAddress(ips[index])
 			errors.LogInfo(ctx, "replace destination with "+dest.String())
 		} else {
 			return TcpRaceDial(ctx, src, ips, dest.Port, sockopt, dest.Address.String())
