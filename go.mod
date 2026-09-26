@@ -1,6 +1,6 @@
 module github.com/xtls/xray-core
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/apernet/quic-go v0.65.1-0.20261109005002-2895f039137a
