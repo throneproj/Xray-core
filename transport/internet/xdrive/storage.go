@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -90,6 +91,7 @@ func shareKey(streamSettings *internet.MemoryStreamConfig, config *Config) strin
 	profile := []any{
 		config.Service, config.RemoteFolder, config.Template, config.Secrets, config.Xmux,
 		stream.SecurityType, tls.ConfigFromStreamSettings(stream), stream.SocketSettings, stream.QuicParams,
+		fmt.Sprintf("%p", stream.FinalMask.Wiring()), // The pools dial with that of their first user.
 	}
 	if stream.Destination != nil {
 		profile = append(profile, stream.Destination.String())
