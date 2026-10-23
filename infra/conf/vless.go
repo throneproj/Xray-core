@@ -200,6 +200,7 @@ type MultiplexConfig struct {
 	Concurrency     int16  `json:"concurrency"`
 	XudpConcurrency int16  `json:"xudpConcurrency"`
 	XudpProxyUDP443 string `json:"xudpProxyUDP443"`
+	MaxConnections  int16  `json:"maxConnections"`
 }
 
 func (c *MultiplexConfig) Build() (*vless.Multiplex, error) {
@@ -212,6 +213,7 @@ func (c *MultiplexConfig) Build() (*vless.Multiplex, error) {
 	}
 	return multiplex.NormalizeConfig(&vless.Multiplex{
 		Concurrency: int32(c.Concurrency), XudpConcurrency: int32(c.XudpConcurrency), XudpProxyUDP443: udp443,
+		MaxConnections: int32(c.MaxConnections),
 	})
 }
 

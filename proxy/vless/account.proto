@@ -34,4 +34,6 @@ message Multiplex {
   int32 concurrency = 1;
   int32 xudpConcurrency = 2;
   string xudpProxyUDP443 = 3;
+  // Max number of Multiplex connections, once reached new streams join the least busy one.
+  int32 maxConnections = 4;
 }

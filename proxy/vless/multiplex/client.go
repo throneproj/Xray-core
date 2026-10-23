@@ -19,8 +19,8 @@ import (
 
 // NormalizeConfig validates the pool settings and returns nil when both pools are off.
 func NormalizeConfig(config *vless.Multiplex) (*vless.Multiplex, error) {
-	if config.GetConcurrency() < 0 || config.GetXudpConcurrency() < 0 {
-		return nil, errors.New(`multiplex "concurrency" and "xudpConcurrency" must be non-negative`)
+	if config.GetConcurrency() < 0 || config.GetXudpConcurrency() < 0 || config.GetMaxConnections() < 0 {
+		return nil, errors.New(`multiplex "concurrency", "xudpConcurrency" and "maxConnections" must be non-negative`)
 	}
 	switch config.GetXudpProxyUDP443() {
 	case "", "reject", "allow", "skip":
@@ -51,10 +51,10 @@ func NewClient(ctx context.Context, config *vless.Multiplex, network string, ope
 		}
 	}
 	if config.Concurrency > 0 {
-		c.tcp = NewPool(ctx, ClientStrategy{MaxConcurrency: uint32(config.Concurrency), MaxConnection: maxReuseTimes}, open)
+		c.tcp = NewPool(ctx, ClientStrategy{MaxConcurrency: uint32(config.Concurrency), MaxConnection: maxReuseTimes, MaxWorkers: uint32(config.MaxConnections)}, open)
 	}
 	if config.XudpConcurrency > 0 {
-		c.udp = NewPool(ctx, ClientStrategy{MaxConcurrency: uint32(config.XudpConcurrency), MaxConnection: maxReuseTimes}, open)
+		c.udp = NewPool(ctx, ClientStrategy{MaxConcurrency: uint32(config.XudpConcurrency), MaxConnection: maxReuseTimes, MaxWorkers: uint32(config.MaxConnections)}, open)
 	}
 	return c
 }
@@ -152,6 +152,10 @@ func (p *Pool) Admit(ctx context.Context, s *Session) error {
 				return nil
 			}
 		}
+		if worker := p.leastBusy(); worker != nil && worker.tryAdmit(ctx, s, 0) {
+			p.access.Unlock()
+			return nil
+		}
 		if p.opening == nil {
 			p.opening = make(chan struct{})
 			break
@@ -213,9 +217,34 @@ func (p *Pool) Admit(ctx context.Context, s *Session) error {
 	return nil
 }
 
+// leastBusy returns the least busy reusable worker once MaxWorkers of them are open.
+func (p *Pool) leastBusy() *ClientWorker {
+	if p.strategy.MaxWorkers == 0 {
+		return nil
+	}
+	var least *ClientWorker
+	var leastActive, open uint32
+	for _, worker := range p.workers {
+		active, reusable := worker.load()
+		if !reusable {
+			continue
+		}
+		open++
+		if least == nil || active < leastActive {
+			least, leastActive = worker, active
+		}
+	}
+	if open < p.strategy.MaxWorkers {
+		return nil
+	}
+	return least
+}
+
 type ClientStrategy struct {
 	MaxConcurrency uint32
 	MaxConnection  uint32
+	// MaxWorkers caps the open workers, which then take children beyond MaxConcurrency.
+	MaxWorkers uint32
 }
 
 type ClientWorker struct {
@@ -258,13 +287,26 @@ func fetchInput(ctx context.Context, s *Session) {
 
 // TryAdmit publishes this prepared child without input or foreign cleanup.
 func (m *ClientWorker) TryAdmit(ctx context.Context, s *Session) bool {
+	return m.tryAdmit(ctx, s, m.strategy.MaxConcurrency)
+}
+
+func (m *ClientWorker) tryAdmit(ctx context.Context, s *Session, maxConcurrency uint32) bool {
 	m.Lock()
 	defer m.Unlock()
 	if ctx.Err() != nil || m.Closed() || m.count == 65535 ||
-		(m.strategy.MaxConcurrency > 0 && m.active >= int(m.strategy.MaxConcurrency)) ||
+		(maxConcurrency > 0 && m.active >= int(maxConcurrency)) ||
 		(m.strategy.MaxConnection > 0 && uint32(m.count) >= m.strategy.MaxConnection) {
 		return false
 	}
 	s.parent, s.ID, s.phase, s.done = m.carrier, m.count+1, outputOpen, make(chan struct{})
 	return m.admitLocked(s)
+}
+
+// load reports the active children and whether the worker can still admit new ones.
+func (m *ClientWorker) load() (uint32, bool) {
+	m.RLock()
+	defer m.RUnlock()
+	reusable := !m.Closed() && m.count != 65535 &&
+		(m.strategy.MaxConnection == 0 || uint32(m.count) < m.strategy.MaxConnection)
+	return uint32(m.active), reusable
 }
