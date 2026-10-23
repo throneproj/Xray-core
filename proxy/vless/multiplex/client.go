@@ -30,7 +30,7 @@ func NewClient(ctx context.Context, config *vless.Multiplex, network string, ope
 			maxInnerConns = max(maxInnerConns, 128)
 			maxReuseTimes = 65535
 		}
-		return NewPool(ctx, ClientStrategy{MaxInnerConns: uint32(maxInnerConns), MaxReuseTimes: uint32(maxReuseTimes)}, open)
+		return NewPool(ctx, ClientStrategy{MaxInnerConns: uint32(maxInnerConns), MaxReuseTimes: uint32(maxReuseTimes), MaxConnections: uint32(config.MaxConnections)}, open)
 	}
 	if config.MaxInnerConns > 0 || network == "xdrive" {
 		c.tcp = pool(config.MaxInnerConns, config.MaxReuseTimes)
@@ -134,6 +134,10 @@ func (p *Pool) Admit(ctx context.Context, s *Session) error {
 				return nil
 			}
 		}
+		if worker := p.leastBusy(); worker != nil && worker.tryAdmit(ctx, s, 0) {
+			p.access.Unlock()
+			return nil
+		}
 		if p.opening == nil {
 			p.opening = make(chan struct{})
 			break
@@ -195,9 +199,35 @@ func (p *Pool) Admit(ctx context.Context, s *Session) error {
 	return nil
 }
 
+// leastBusy returns the least busy reusable worker once MaxConnections of them are open.
+func (p *Pool) leastBusy() *ClientWorker {
+	if p.strategy.MaxConnections == 0 {
+		return nil
+	}
+	var least *ClientWorker
+	var leastActive int
+	var open uint32
+	for _, worker := range p.workers {
+		active, reusable := worker.load()
+		if !reusable {
+			continue
+		}
+		open++
+		if least == nil || active < leastActive {
+			least, leastActive = worker, active
+		}
+	}
+	if open < p.strategy.MaxConnections {
+		return nil
+	}
+	return least
+}
+
 type ClientStrategy struct {
 	MaxInnerConns uint32
 	MaxReuseTimes uint32
+	// MaxConnections caps the open workers, which then take children beyond MaxInnerConns.
+	MaxConnections uint32
 }
 
 type ClientWorker struct {
@@ -240,13 +270,25 @@ func fetchInput(ctx context.Context, s *Session) {
 
 // TryAdmit publishes this prepared child without input or foreign cleanup.
 func (m *ClientWorker) TryAdmit(ctx context.Context, s *Session) bool {
+	return m.tryAdmit(ctx, s, m.strategy.MaxInnerConns)
+}
+
+func (m *ClientWorker) tryAdmit(ctx context.Context, s *Session, maxInnerConns uint32) bool {
 	m.Lock()
 	defer m.Unlock()
 	if ctx.Err() != nil || m.Closed() || m.count == 65535 ||
-		(m.strategy.MaxInnerConns > 0 && m.active >= int(m.strategy.MaxInnerConns)) ||
+		(maxInnerConns > 0 && m.active >= int(maxInnerConns)) ||
 		(m.strategy.MaxReuseTimes > 0 && uint32(m.count) >= m.strategy.MaxReuseTimes) {
 		return false
 	}
 	s.parent, s.ID, s.phase, s.done = m.carrier, m.count+1, outputOpen, make(chan struct{})
 	return m.admitLocked(s)
+}
+
+// load reports the active children and whether the worker can still admit new ones.
+func (m *ClientWorker) load() (active int, reusable bool) {
+	m.RLock()
+	defer m.RUnlock()
+	return m.active, !m.Closed() && m.count != 65535 &&
+		(m.strategy.MaxReuseTimes == 0 || uint32(m.count) < m.strategy.MaxReuseTimes)
 }

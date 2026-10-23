@@ -201,6 +201,7 @@ type MultiplexConfig struct {
 	XudpProxyUDP443   string `json:"xudpProxyUDP443"`
 	MaxReuseTimes     int32  `json:"maxReuseTimes"`
 	XudpMaxReuseTimes int32  `json:"xudpMaxReuseTimes"`
+	MaxConnections    int32  `json:"maxConnections"`
 }
 
 func (c *MultiplexConfig) Build() (*vless.Multiplex, error) {
@@ -217,6 +218,7 @@ func (c *MultiplexConfig) Build() (*vless.Multiplex, error) {
 		XudpProxyUDP443:   udp443,
 		MaxReuseTimes:     c.MaxReuseTimes,
 		XudpMaxReuseTimes: c.XudpMaxReuseTimes,
+		MaxConnections:    c.MaxConnections,
 	}).NormalizeConfig()
 }
 

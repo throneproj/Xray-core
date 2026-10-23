@@ -191,8 +191,10 @@ type Multiplex struct {
 	XudpProxyUDP443   string                 `protobuf:"bytes,3,opt,name=xudpProxyUDP443,proto3" json:"xudpProxyUDP443,omitempty"`
 	MaxReuseTimes     int32                  `protobuf:"varint,4,opt,name=maxReuseTimes,proto3" json:"maxReuseTimes,omitempty"`
 	XudpMaxReuseTimes int32                  `protobuf:"varint,5,opt,name=xudpMaxReuseTimes,proto3" json:"xudpMaxReuseTimes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Limits the connections of each pool: once reached, new streams join the least busy one.
+	MaxConnections int32 `protobuf:"varint,6,opt,name=maxConnections,proto3" json:"maxConnections,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Multiplex) Reset() {
@@ -260,6 +262,13 @@ func (x *Multiplex) GetXudpMaxReuseTimes() int32 {
 	return 0
 }
 
+func (x *Multiplex) GetMaxConnections() int32 {
+	if x != nil {
+		return x.MaxConnections
+	}
+	return 0
+}
+
 var File_proxy_vless_account_proto protoreflect.FileDescriptor
 
 const file_proxy_vless_account_proto_rawDesc = "" +
@@ -279,13 +288,14 @@ const file_proxy_vless_account_proto_rawDesc = "" +
 	"\apadding\x18\x06 \x01(\tR\apadding\x123\n" +
 	"\areverse\x18\a \x01(\v2\x19.xray.proxy.vless.ReverseR\areverse\x12\x18\n" +
 	"\atestpre\x18\b \x01(\rR\atestpre\x12\x1a\n" +
-	"\btestseed\x18\t \x03(\rR\btestseed\"\xdd\x01\n" +
+	"\btestseed\x18\t \x03(\rR\btestseed\"\x85\x02\n" +
 	"\tMultiplex\x12$\n" +
 	"\rmaxInnerConns\x18\x01 \x01(\x05R\rmaxInnerConns\x12,\n" +
 	"\x11xudpMaxInnerConns\x18\x02 \x01(\x05R\x11xudpMaxInnerConns\x12(\n" +
 	"\x0fxudpProxyUDP443\x18\x03 \x01(\tR\x0fxudpProxyUDP443\x12$\n" +
 	"\rmaxReuseTimes\x18\x04 \x01(\x05R\rmaxReuseTimes\x12,\n" +
-	"\x11xudpMaxReuseTimes\x18\x05 \x01(\x05R\x11xudpMaxReuseTimesBR\n" +
+	"\x11xudpMaxReuseTimes\x18\x05 \x01(\x05R\x11xudpMaxReuseTimes\x12&\n" +
+	"\x0emaxConnections\x18\x06 \x01(\x05R\x0emaxConnectionsBR\n" +
 	"\x14com.xray.proxy.vlessP\x01Z%github.com/xtls/xray-core/proxy/vless\xaa\x02\x10Xray.Proxy.Vlessb\x06proto3"
 
 var (

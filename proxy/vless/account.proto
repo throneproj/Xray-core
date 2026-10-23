@@ -36,4 +36,6 @@ message Multiplex {
   string xudpProxyUDP443 = 3;
   int32 maxReuseTimes = 4;
   int32 xudpMaxReuseTimes = 5;
+  // Limits the connections of each pool: once reached, new streams join the least busy one.
+  int32 maxConnections = 6;
 }
