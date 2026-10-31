@@ -23,6 +23,22 @@ type XmuxClient struct {
 	LeftRequests atomic.Int32
 	UnreusableAt time.Time
 	NotUsed      atomic.Bool
+	holders      atomic.Int32
+}
+
+// hold keeps the XmuxConn open until release, also when the client is retired meanwhile.
+// Unlike running connections, holders do not count towards maxConcurrency.
+func (c *XmuxClient) hold() {
+	if c != nil {
+		c.holders.Add(1)
+	}
+}
+
+func (c *XmuxClient) release() {
+	if c != nil {
+		c.holders.Add(-1)
+		c.maybeClose()
+	}
 }
 
 func (c *XmuxClient) AddRunning() {
@@ -36,7 +52,7 @@ func (c *XmuxClient) DoneRunning() {
 
 // close the XmuxConn if it is not used and has no running requests
 func (c *XmuxClient) maybeClose() {
-	if c.NotUsed.Load() && c.Running.Load() <= 0 {
+	if c.NotUsed.Load() && c.Running.Load() <= 0 && c.holders.Load() <= 0 {
 		common.Close(c.XmuxConn)
 	}
 }
