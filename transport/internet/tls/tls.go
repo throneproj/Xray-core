@@ -281,7 +281,6 @@ var ModernFingerprints = map[string]*utls.ClientHelloID{
 	"hellofirefox_148": &utls.HelloFirefox_148,
 	"hellochrome_131":  &utls.HelloChrome_131,
 	"hellochrome_133":  &utls.HelloChrome_133,
-	"hellochrome_155":  &utls.HelloChrome_155,
 	"hellosafari_26_3": &utls.HelloSafari_26_3,
 }
 
