@@ -141,6 +141,7 @@ func (s *Instance) closeLocked() error {
 	for i := len(s.components) - 1; i >= 0; i-- {
 		errs = append(errs, s.components[i].Close())
 	}
+	s.wiring.Close()
 	s.closeErr = errors.Combine(errs...)
 	return s.closeErr
 }

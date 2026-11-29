@@ -2,8 +2,11 @@ package internet
 
 import (
 	"context"
+	"io"
+	"slices"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/xtls/xray-core/app/dns/types"
 	"github.com/xtls/xray-core/app/outbound"
@@ -28,6 +31,87 @@ type ThroneWiring struct {
 
 	resolver dns.Client
 	strategy DomainStrategy
+
+	closed  bool
+	sockets []func() io.Closer
+	sweepAt int
+}
+
+// DialSystem calls system dialer to create a network connection.
+func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig) (net.Conn, error) {
+	wiring := ThroneWiringFromContext(ctx)
+	sockopt, err := wiring.bindEgress(dest, sockopt)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := dialSystem(ctx, dest, sockopt)
+	if err != nil {
+		return nil, err
+	}
+	if !wiring.own(conn) {
+		conn.Close()
+		return nil, errClosed
+	}
+	return conn, nil
+}
+
+var errClosed = errors.New("throne: instance closed")
+
+// own has Close close conn as well. It reports false when w is closed already. The
+// reference is weak: some transports leave an abandoned connection to the GC.
+func (w *ThroneWiring) own(conn net.Conn) bool {
+	var socket func() io.Closer
+	switch c := conn.(type) {
+	case *net.TCPConn:
+		socket = weakCloser(c)
+	case *net.PacketConnWrapper:
+		if c, ok := c.PacketConn.(*net.UDPConn); ok {
+			socket = weakCloser(c)
+		}
+	}
+	w.access.Lock()
+	defer w.access.Unlock()
+	if w.closed {
+		return false
+	}
+	if socket == nil {
+		return true
+	}
+	if len(w.sockets) >= w.sweepAt {
+		w.sockets = slices.DeleteFunc(w.sockets, func(socket func() io.Closer) bool { return socket() == nil })
+		w.sweepAt = 2*len(w.sockets) + 64
+	}
+	w.sockets = append(w.sockets, socket)
+	return true
+}
+
+func weakCloser[T any, P interface {
+	*T
+	io.Closer
+}](closer P) func() io.Closer {
+	pointer := weak.Make((*T)(closer))
+	return func() io.Closer {
+		if closer := pointer.Value(); closer != nil {
+			return P(closer)
+		}
+		return nil
+	}
+}
+
+// Close closes the sockets that are still open and fails every later dial. Some
+// transports leave sockets open when their instance closes, and outbounds go on
+// retrying, both of which would outlast a profile test.
+func (w *ThroneWiring) Close() {
+	w.access.Lock()
+	w.closed = true
+	sockets := w.sockets
+	w.sockets = nil
+	w.access.Unlock()
+	for _, socket := range sockets {
+		if closer := socket(); closer != nil {
+			closer.Close()
+		}
+	}
 }
 
 // SetEgress has every dial from now on bind to the interface name, unless its
@@ -72,8 +156,11 @@ func (w *ThroneWiring) outboundDNS() (dns.Client, DomainStrategy) {
 // bindEgress returns sockopt with the egress interface and mark for a dial to dest.
 func (w *ThroneWiring) bindEgress(dest net.Destination, sockopt *SocketConfig) (*SocketConfig, error) {
 	w.access.RLock()
-	bound, iface, mark := w.bound, w.iface, w.mark
+	closed, bound, iface, mark := w.closed, w.bound, w.iface, w.mark
 	w.access.RUnlock()
+	if closed {
+		return nil, errClosed
+	}
 	if !bound {
 		return sockopt, nil
 	}

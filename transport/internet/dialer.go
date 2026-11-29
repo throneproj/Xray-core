@@ -198,8 +198,7 @@ func checkAddressPortStrategy(ctx context.Context, dest net.Destination, sockopt
 	return nil, nil
 }
 
-// DialSystem calls system dialer to create a network connection.
-func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig) (net.Conn, error) {
+func dialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig) (net.Conn, error) {
 	var src net.Address
 	outbounds := session.OutboundsFromContext(ctx)
 	var outboundName string
@@ -216,10 +215,6 @@ func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 		}
 	}
 	wiring := ThroneWiringFromContext(ctx)
-	sockopt, err := wiring.bindEgress(dest, sockopt)
-	if err != nil {
-		return nil, err
-	}
 	dnsClient, obm := wiring.features()
 	resolver, resolverStrategy := wiring.outboundDNS()
 	if sockopt == nil {

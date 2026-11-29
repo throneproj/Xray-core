@@ -201,16 +201,20 @@ func (h *Handler) process(ctx context.Context, link *buf.Link, command protocol.
 						conn, err := h.parent.Transport.Dial(dialCtx, rec.Destination)
 						if err != nil {
 							errors.LogWarningInner(ctx, err, "pre-connect failed")
-							continue
+						} else {
+							conn = h.parent.WrapStatConn(conn)
+							select {
+							case <-ctx.Done():
+								conn.Close()
+								return
+							case h.preConns <- &ConnExpire{Conn: conn, Expire: time.Now().Add(time.Minute * 2)}:
+							}
 						}
-						conn = h.parent.WrapStatConn(conn)
 						select {
 						case <-ctx.Done():
-							conn.Close()
 							return
-						case h.preConns <- &ConnExpire{Conn: conn, Expire: time.Now().Add(time.Minute * 2)}:
+						case <-time.After(time.Millisecond * 200): // TODO: customize & randomize
 						}
-						time.Sleep(time.Millisecond * 200) // TODO: customize & randomize
 					}
 				}()
 			}
