@@ -166,6 +166,11 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
 				go func() {
 					ctx := xctx.ContextWithID(h.preCtx, session.NewID())
 					ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{{Target: rec.Destination}})
+					defer func() {
+						if r := recover(); r != nil {
+							errors.LogError(ctx, "pre-connect worker panicked: ", r)
+						}
+					}()
 					for ctx.Err() == nil {
 						conn, err := dialer.Dial(ctx, rec.Destination)
 						if err != nil {
