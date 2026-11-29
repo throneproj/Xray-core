@@ -89,7 +89,8 @@ func New(ctx context.Context, config *Config) (*Handler, error) {
 		policyManager: v.GetFeature(policy.ManagerType()).(policy.Manager),
 	}
 
-	handler.ctx, handler.stop = context.WithCancel(context.Background())
+	// Multiplex and pre-connect dials outlive ctx but must keep the instance's resolver and egress
+	handler.ctx, handler.stop = context.WithCancel(core.ToBackgroundDetachedContext(ctx))
 
 	if a.Encryption != "" && a.Encryption != "none" {
 		s := strings.Split(a.Encryption, ".")
@@ -204,19 +205,24 @@ func (h *Handler) process(ctx context.Context, link *transport.Link, dialer inte
 			for range h.testpre { // TODO: randomize
 				go func() {
 					ctx := xctx.ContextWithID(h.ctx, session.NewID())
+					ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{{Target: rec.Destination}})
 					for ctx.Err() == nil {
 						conn, err := dialer.Dial(ctx, rec.Destination)
 						if err != nil {
 							errors.LogWarningInner(ctx, err, "pre-connect failed")
-							continue
+						} else {
+							select {
+							case <-ctx.Done():
+								conn.Close()
+								return
+							case h.preConns <- &ConnExpire{Conn: conn, Expire: time.Now().Add(time.Minute * 2)}:
+							}
 						}
 						select {
 						case <-ctx.Done():
-							conn.Close()
 							return
-						case h.preConns <- &ConnExpire{Conn: conn, Expire: time.Now().Add(time.Minute * 2)}:
+						case <-time.After(time.Millisecond * 200): // TODO: customize & randomize
 						}
-						time.Sleep(time.Millisecond * 200) // TODO: customize & randomize
 					}
 				}()
 			}
