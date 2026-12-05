@@ -1,7 +1,5 @@
 package strmatcher
 
-import "runtime"
-
 // A MphValueMatcher is divided into three parts:
 // 1. `full` and `domain` patterns are matched by Rabin-Karp algorithm and minimal perfect hash table;
 // 2. `substr` patterns are matched by ac automaton;
@@ -10,6 +8,7 @@ type MphValueMatcher struct {
 	mph   *MphMatcherGroup
 	ac    *ACAutomatonMatcherGroup
 	regex *SimpleMatcherGroup
+	n     int
 }
 
 func NewMphValueMatcher() *MphValueMatcher {
@@ -18,6 +17,7 @@ func NewMphValueMatcher() *MphValueMatcher {
 
 // Add implements ValueMatcher.Add.
 func (g *MphValueMatcher) Add(matcher Matcher, value uint32) {
+	g.n++
 	switch matcher := matcher.(type) {
 	case FullMatcher:
 		if g.mph == nil {
@@ -44,16 +44,17 @@ func (g *MphValueMatcher) Add(matcher Matcher, value uint32) {
 
 // Build implements ValueMatcher.Build.
 func (g *MphValueMatcher) Build() error {
+	large := g.n >= PeakMemEntries
 	if g.mph != nil {
-		runtime.GC() // peak mem
+		PeakMemGC(large, false) // peak mem
 		if err := g.mph.Build(); err != nil {
 			return err
 		}
 	}
-	runtime.GC() // peak mem
+	PeakMemGC(large, g.ac == nil) // peak mem
 	if g.ac != nil {
 		g.ac.Build()
-		runtime.GC() // peak mem
+		PeakMemGC(large, true) // peak mem
 	}
 	return nil
 }
