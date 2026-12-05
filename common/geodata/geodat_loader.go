@@ -4,17 +4,36 @@ import (
 	"bufio"
 	"bytes"
 	"io"
-	"runtime"
+	"os"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/xtls/xray-core/common/errors"
+	"github.com/xtls/xray-core/common/geodata/strmatcher"
 	"github.com/xtls/xray-core/common/platform/filesystem"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
+
+// checkedFiles holds, by resolved path, the codes checkFile found in the last version of each asset file.
+var checkedFiles = struct {
+	sync.Mutex
+	m map[string]checkedFile
+}{m: make(map[string]checkedFile)}
+
+type checkedFile struct {
+	size    int64
+	modTime time.Time
+	codes   map[string]struct{}
+}
+
+func (c checkedFile) matches(info os.FileInfo) bool {
+	return c.codes != nil && c.size == info.Size() && c.modTime.Equal(info.ModTime())
+}
 
 func checkFile(file, code string) error {
 	r, size, err := filesystem.OpenAsset(file)
@@ -22,14 +41,47 @@ func checkFile(file, code string) error {
 		return errors.New("failed to open ", file).Base(err)
 	}
 	defer r.Close()
+	f, _ := r.(*os.File)
+	var info os.FileInfo
+	if f != nil {
+		info, _ = f.Stat()
+	}
+	if info != nil && hasCheckedCode(f.Name(), info, code) {
+		return nil
+	}
 	if _, err := find(r, []byte(code), false, size); err != nil {
 		return errors.New("failed to check code ", code, " from ", file).Base(err)
+	}
+	if info != nil {
+		addCheckedCode(f.Name(), info, code)
 	}
 	return nil
 }
 
+func hasCheckedCode(path string, info os.FileInfo, code string) bool {
+	checkedFiles.Lock()
+	defer checkedFiles.Unlock()
+	c := checkedFiles.m[path]
+	_, ok := c.codes[code]
+	return ok && c.matches(info)
+}
+
+func addCheckedCode(path string, info os.FileInfo, code string) {
+	// A file modified within the last seconds can still be rewritten without a new size or modification time.
+	if time.Since(info.ModTime()) < 3*time.Second {
+		return
+	}
+	checkedFiles.Lock()
+	defer checkedFiles.Unlock()
+	c := checkedFiles.m[path]
+	if !c.matches(info) {
+		c = checkedFile{size: info.Size(), modTime: info.ModTime(), codes: make(map[string]struct{})}
+		checkedFiles.m[path] = c
+	}
+	c.codes[code] = struct{}{}
+}
+
 func loadFile(file, code string) ([]byte, error) {
-	runtime.GC() // peak mem
 	r, size, err := filesystem.OpenAsset(file)
 	if err != nil {
 		return nil, errors.New("failed to open ", file).Base(err)
@@ -47,7 +99,7 @@ func loadIP(file, code string) ([]*CIDR, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer runtime.GC() // peak mem
+	defer strmatcher.PeakMemGC(len(bs) >= strmatcher.PeakMemBytes, false) // peak mem
 	var geoip GeoIP
 	if err := proto.Unmarshal(bs, &geoip); err != nil {
 		return nil, errors.New("error unmarshal IP in ", file, ":", code).Base(err)
@@ -59,7 +111,6 @@ func loadIP(file, code string) ([]*CIDR, error) {
 // that has all the "@"-separated attrs. It decodes the entry while reading the file instead of
 // unmarshalling it into a []*Domain, so value is only valid during fn.
 func loadSite(file, code, attrs string, fn func(Domain_Type, []byte)) error {
-	runtime.GC() // peak mem
 	r, size, err := filesystem.OpenAsset(file)
 	if err != nil {
 		return errors.New("failed to open ", file).Base(err)
@@ -70,6 +121,7 @@ func loadSite(file, code, attrs string, fn func(Domain_Type, []byte)) error {
 	if err != nil {
 		return errors.New("failed to load code ", code, " from ", file).Base(err)
 	}
+	strmatcher.PeakMemGC(n >= strmatcher.PeakMemBytes, false) // peak mem
 	loadErr := func(err error) error {
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF
@@ -132,6 +184,7 @@ func find(r io.Reader, code []byte, readBody bool, size int64) ([]byte, error) {
 	if err != nil || !readBody {
 		return nil, err
 	}
+	strmatcher.PeakMemGC(bodyL >= strmatcher.PeakMemBytes, false) // peak mem
 	out := make([]byte, bodyL)
 	if _, err := io.ReadFull(br, out); err != nil {
 		return nil, err
