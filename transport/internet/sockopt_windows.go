@@ -33,7 +33,7 @@ func setTFO(fd syscall.Handle, tfo int) error {
 
 func applyOutboundSocketOptions(network string, address string, fd uintptr, config *SocketConfig) error {
 	if config.Interface != "" && !IsLoopbackAddrPort(address) {
-		inf, err := net.InterfaceByName(config.Interface)
+		index, err := interfaceIndexByName(config.Interface)
 		if err != nil {
 			return NewBindError(errors.New("failed to find the interface").Base(err))
 		}
@@ -44,7 +44,7 @@ func applyOutboundSocketOptions(network string, address string, fd uintptr, conf
 		host, _, err := net.SplitHostPort(address)
 		if isV4 {
 			var bytes [4]byte
-			binary.BigEndian.PutUint32(bytes[:], uint32(inf.Index))
+			binary.BigEndian.PutUint32(bytes[:], uint32(index))
 			idx := *(*uint32)(unsafe.Pointer(&bytes[0]))
 			if err := syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IP, IP_UNICAST_IF, int(idx)); err != nil {
 				return NewBindError(errors.New("failed to set IP_UNICAST_IF").Base(err))
@@ -55,11 +55,11 @@ func applyOutboundSocketOptions(network string, address string, fd uintptr, conf
 				}
 			}
 		} else {
-			if err := syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IPV6, IPV6_UNICAST_IF, inf.Index); err != nil {
+			if err := syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IPV6, IPV6_UNICAST_IF, index); err != nil {
 				return NewBindError(errors.New("failed to set IPV6_UNICAST_IF").Base(err))
 			}
 			if ip := net.ParseIP(host); ip != nil && ip.IsMulticast() && isUDPSocket(network) {
-				if err := syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IPV6, syscall.IPV6_MULTICAST_IF, inf.Index); err != nil {
+				if err := syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IPV6, syscall.IPV6_MULTICAST_IF, index); err != nil {
 					return NewBindError(errors.New("failed to set IPV6_MULTICAST_IF").Base(err))
 				}
 			}
