@@ -113,6 +113,7 @@ func (c *Config) WrapConnClient(conn net.Conn, dest *net.Destination, dialer *fi
 	if err != nil {
 		return nil, fmt.Errorf("minecraft finalmask: %w", err)
 	}
+	cc.dialer = dialer
 
 	return cc, nil
 }

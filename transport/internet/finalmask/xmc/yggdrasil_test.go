@@ -589,7 +589,7 @@ func TestYggdrasilVerifiesTexturesSignature(t *testing.T) {
 	}
 
 	valid := signTextures(state.signingKey, "textures-value")
-	if err := auth.verifyLoginProfile(valid); err != nil {
+	if err := auth.verifyLoginProfile(context.Background(), valid); err != nil {
 		t.Fatalf("valid textures signature was rejected: %v", err)
 	}
 
@@ -597,7 +597,7 @@ func TestYggdrasilVerifiesTexturesSignature(t *testing.T) {
 	tampered.Properties = loginProperties{
 		{Name: "textures", Value: "tampered-value", Signature: valid.Properties[0].Signature, Signed: true},
 	}
-	if err := auth.verifyLoginProfile(tampered); err == nil {
+	if err := auth.verifyLoginProfile(context.Background(), tampered); err == nil {
 		t.Fatal("tampered textures value was accepted")
 	}
 
@@ -607,12 +607,12 @@ func TestYggdrasilVerifiesTexturesSignature(t *testing.T) {
 			{Name: "textures", Value: "textures-value"},
 		},
 	}
-	if err := auth.verifyLoginProfile(unsigned); err == nil {
+	if err := auth.verifyLoginProfile(context.Background(), unsigned); err == nil {
 		t.Fatal("unsigned textures property was accepted")
 	}
 
 	missing := loginProfile{Username: "SkinUser"}
-	if err := auth.verifyLoginProfile(missing); err == nil {
+	if err := auth.verifyLoginProfile(context.Background(), missing); err == nil {
 		t.Fatal("missing textures property was accepted")
 	}
 
@@ -630,7 +630,7 @@ func TestYggdrasilVerifiesTexturesSignature(t *testing.T) {
 	state.publicKeyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 	state.mu.Unlock()
 
-	if err := auth.verifyLoginProfile(signTextures(rotatedKey, "textures-value")); err != nil {
+	if err := auth.verifyLoginProfile(context.Background(), signTextures(rotatedKey, "textures-value")); err != nil {
 		t.Fatalf("rotated textures signature was rejected: %v", err)
 	}
 }

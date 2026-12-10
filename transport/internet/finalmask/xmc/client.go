@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/xtls/xray-core/transport/internet/finalmask"
 )
 
 type clientConn struct {
@@ -38,6 +40,7 @@ type clientConn struct {
 	dataChannel     string
 	paddingChannel  string
 	yggdrasil       *yggdrasilAuth
+	dialer          *finalmask.Dialer
 	paddingSchedule []paddingTurn
 	packet          *tickStream
 	deadlines       *connectionDeadlines
@@ -154,7 +157,7 @@ func (c *clientConn) handshake() error {
 	// Login Start
 	var selectedProfile loginProfile
 	if c.yggdrasil != nil {
-		token, loginErr := c.yggdrasil.login(context.Background())
+		token, loginErr := c.yggdrasil.login(withYggdrasilDialer(context.Background(), c.dialer))
 		if loginErr != nil {
 			return fmt.Errorf("yggdrasil login: %w", loginErr)
 		}
@@ -366,7 +369,7 @@ func (c *clientConn) handleEncryptionRequest(pkt *mcPacket, profile loginProfile
 	}
 
 	serverID := minecraftServerID(string(serverId), sharedSecret, publicKey)
-	token, joinErr := c.yggdrasil.join(context.Background(), serverID)
+	token, joinErr := c.yggdrasil.join(withYggdrasilDialer(context.Background(), c.dialer), serverID)
 	if joinErr != nil {
 		return profile, false, fmt.Errorf("yggdrasil session join: %w", joinErr)
 	}
@@ -438,7 +441,7 @@ func (c *clientConn) verifyLoginProfile(received, selected loginProfile, joinedS
 		if !sameProfileIdentity(received, selected) {
 			return fmt.Errorf("login profile mismatch")
 		}
-		if err := c.yggdrasil.verifyLoginProfile(received); err != nil {
+		if err := c.yggdrasil.verifyLoginProfile(withYggdrasilDialer(context.Background(), c.dialer), received); err != nil {
 			return fmt.Errorf("verify login profile: %w", err)
 		}
 	case c.yggdrasil == nil:
