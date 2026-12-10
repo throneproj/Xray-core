@@ -22,6 +22,8 @@ import (
 	"time"
 
 	xerrors "github.com/xtls/xray-core/common/errors"
+	"github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/transport/internet"
 )
 
 const (
@@ -200,8 +202,29 @@ func (c *yggdrasilConfig) endpoint(parts ...string) string {
 	return u.String()
 }
 
+type yggdrasilDialerKey struct{}
+
+// withYggdrasilDialer sends the API requests made under ctx through the
+// dialer of the connection they log in, so they leave like its own traffic.
+func withYggdrasilDialer(ctx context.Context, dialer *internet.MaskDialer) context.Context {
+	return context.WithValue(ctx, yggdrasilDialerKey{}, dialer)
+}
+
 func newYggdrasilHTTPClient() *http.Client {
-	return &http.Client{Timeout: yggdrasilRequestTimeout}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dialContext := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialer, _ := ctx.Value(yggdrasilDialerKey{}).(*internet.MaskDialer)
+		if dialer == nil {
+			return dialContext(ctx, network, addr)
+		}
+		dest, err := net.ParseDestination(network + ":" + addr)
+		if err != nil {
+			return nil, err
+		}
+		return dialer.DialTCP(ctx, dest)
+	}
+	return &http.Client{Timeout: yggdrasilRequestTimeout, Transport: transport}
 }
 
 func doYggdrasilJSON(ctx context.Context, client *http.Client, method, endpoint string, request, response any) error {
